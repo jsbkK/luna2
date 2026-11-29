@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://luna.baizhou.xin/sitemap-index.xml
