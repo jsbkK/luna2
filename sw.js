@@ -10,7 +10,7 @@
  * 首访 TTFB 受架构限制，需国内 CDN 回源才能治本。
  */
 
-const VERSION = 'luna-v1';
+const VERSION = 'luna-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -60,13 +60,21 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(VERSION);
         const hit = await cache.match(request);
         if (hit) return hit;
-        try {
-          const res = await fetch(request);
-          if (res.ok) cache.put(request, res.clone());
-          return res;
-        } catch (err) {
-          return hit || Response.error();
+        // v2（2026-12-16）：GitHub Pages 国内线路偶发丢连接，抓取失败退避重试 3 次
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(request);
+            if (res.ok) {
+              cache.put(request, res.clone());
+              return res;
+            }
+            if (res.status === 404 || res.status === 410) return res;
+          } catch (err) {
+            /* 网络错误，继续重试 */
+          }
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
         }
+        return hit || Response.error();
       })()
     );
     return;
@@ -79,14 +87,18 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
 
         const update = (async () => {
-          try {
-            const pre = event.preloadResponse ? await event.preloadResponse : null;
-            const res = pre || (await fetch(request));
-            if (res && res.ok) await cache.put(request, res.clone());
-            return res;
-          } catch (err) {
-            return null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const pre = attempt === 0 && event.preloadResponse ? await event.preloadResponse : null;
+              const res = pre || (await fetch(request));
+              if (res && res.ok) await cache.put(request, res.clone());
+              if (res) return res;
+            } catch (err) {
+              /* 网络错误，再试一次 */
+            }
+            await new Promise((r) => setTimeout(r, 600));
           }
+          return null;
         })();
         // waitUntil 必须在事件分发期同步挂上，否则后台写入会被打断，缓存永不更新
         event.waitUntil(update);
